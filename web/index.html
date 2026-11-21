@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLARA — Companion Interface</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #07090e; color: #d8e6ff; font-family: system-ui, sans-serif; overflow: hidden; height: 100vh; display: flex; justify-content: center; align-items: center; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #subtitle { position: fixed; bottom: 84px; max-width: 80vw; text-align: center; font-size: 1.15rem; color: rgba(216, 230, 255, 0.85); pointer-events: none; }
+    #hud { position: fixed; bottom: 18px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; background: rgba(15, 22, 36, 0.85); border: 1px solid rgba(90, 170, 255, 0.25); padding: 8px 14px; border-radius: 999px; transition: opacity 0.25s; }
+    #hud.hidden { opacity: 0; pointer-events: none; }
+    button { background: rgba(35, 55, 90, 0.75); color: #e4f0ff; border: 1px solid rgba(110, 190, 255, 0.3); padding: 6px 12px; border-radius: 999px; cursor: pointer; font-size: 0.85rem; }
+    button:hover { background: rgba(55, 95, 160, 0.9); }
+    #conn { font-size: 0.8rem; align-self: center; padding: 0 6px; color: #6ee7b7; }
+  </style>
+</head>
+<body>
+  <canvas id="eyes"></canvas>
+  <div id="subtitle">Connecting to CLARA...</div>
+  <div id="hud">
+    <span id="conn">● WS</span>
+    <button onclick="setMood('neutral', 'Ready.')">Neutral</button>
+    <button onclick="setMood('happy', 'സന്തോഷം! How can I help?')">Happy</button>
+    <button onclick="setMood('listening', 'Listening...')">Listening</button>
+    <button onclick="setMood('thinking', 'Searching & thinking...')">Thinking</button>
+    <button onclick="toggleSpeak()">Test Voice Pulse</button>
+  </div>
+  <script>
+    const canvas = document.getElementById("eyes"), ctx = canvas.getContext("2d");
+    const subtitleEl = document.getElementById("subtitle"), connEl = document.getElementById("conn"), hudEl = document.getElementById("hud");
+    let targetGaze = { x: 0, y: 0 }, currentGaze = { x: 0, y: 0 };
+    let emotion = "neutral", speaking = false, amplitude = 0, blinkProgress = 0, nextBlink = performance.now() + 2500, demoSpeak = false;
+
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`);
+    ws.onopen = () => { connEl.style.color = "#6ee7b7"; };
+    ws.onclose = () => { connEl.style.color = "#f87171"; };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "state") {
+        const d = msg.data;
+        targetGaze = d.gaze || targetGaze; emotion = d.emotion || emotion;
+        speaking = Boolean(d.speaking); amplitude = d.amplitude ?? amplitude;
+        if (d.subtitle) subtitleEl.textContent = d.subtitle;
+      }
+    };
+    function sendPatch(patch) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "update", data: patch })); }
+    function setMood(mood, text) { emotion = mood; subtitleEl.textContent = text; sendPatch({ emotion: mood, subtitle: text }); }
+    function toggleSpeak() { demoSpeak = !demoSpeak; speaking = demoSpeak; sendPatch({ speaking: demoSpeak, amplitude: demoSpeak ? 0.6 : 0.0 }); }
+
+    window.addEventListener("mousemove", (e) => { targetGaze = { x: (e.clientX / window.innerWidth) * 2 - 1, y: (e.clientY / window.innerHeight) * 2 - 1 }; });
+    window.addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "h") hudEl.classList.toggle("hidden"); });
+    function resize() { canvas.width = window.innerWidth * devicePixelRatio; canvas.height = window.innerHeight * devicePixelRatio; }
+    window.addEventListener("resize", resize); resize();
+
+    function drawEye(cx, cy, w, h, side, t, lid) {
+      ctx.save(); ctx.translate(cx, cy);
+      const pulse = speaking ? (demoSpeak ? (Math.sin(t * 0.018) * 0.5 + 0.5) * 0.8 : amplitude) : 0;
+      const scaleW = w * (1 + pulse * 0.06);
+      let scaleH = Math.max(6, h * (1 + pulse * 0.1) * (1 - lid) * (emotion === "happy" ? 0.72 : emotion === "listening" ? 1.12 : 1));
+      ctx.shadowColor = emotion === "thinking" ? "#a78bfa" : emotion === "happy" ? "#34d399" : emotion === "listening" ? "#38bdf8" : "#3b82f6";
+      ctx.shadowBlur = 32 + pulse * 24;
+      ctx.fillStyle = "#e8f3ff";
+      ctx.beginPath(); ctx.roundRect(-scaleW / 2, -scaleH / 2, scaleW, scaleH, Math.min(scaleW, scaleH) * 0.42); ctx.fill(); ctx.clip();
+
+      const px = currentGaze.x * scaleW * 0.22, py = currentGaze.y * scaleH * 0.22;
+      const pupilR = Math.min(scaleW, scaleH) * (0.26 + pulse * 0.05);
+      ctx.shadowBlur = 0; ctx.fillStyle = "#09111f"; ctx.beginPath(); ctx.arc(px, py, pupilR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(px - pupilR * 0.32, py - pupilR * 0.32, pupilR * 0.26, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = "#07090e";
+      if (emotion === "happy") { ctx.beginPath(); ctx.arc(0, scaleH * 0.68, scaleW * 0.58, Math.PI, 0); ctx.fill(); }
+      else if (emotion === "thinking") { ctx.beginPath(); ctx.moveTo(-scaleW, -scaleH); ctx.lineTo(scaleW, -scaleH); ctx.lineTo(scaleW, side === "left" ? -scaleH * 0.18 : -scaleH * 0.35); ctx.lineTo(-scaleW, side === "left" ? -scaleH * 0.35 : -scaleH * 0.18); ctx.closePath(); ctx.fill(); }
+      ctx.restore();
+    }
+
+    function loop(t) {
+      currentGaze.x += (targetGaze.x - currentGaze.x) * 0.14; currentGaze.y += (targetGaze.y - currentGaze.y) * 0.14;
+      if (t > nextBlink && blinkProgress === 0) blinkProgress = 0.01;
+      if (blinkProgress > 0) { blinkProgress += 0.18; if (blinkProgress >= 2) { blinkProgress = 0; nextBlink = t + 2200 + Math.random() * 3200; } }
+      const lid = blinkProgress <= 1 ? blinkProgress : 2 - blinkProgress;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const eyeW = Math.min(canvas.width * 0.18, 240 * devicePixelRatio), eyeH = eyeW * 1.18, spacing = eyeW * 1.45;
+      drawEye(canvas.width / 2 - spacing / 2, canvas.height / 2, eyeW, eyeH, "left", t, lid);
+      drawEye(canvas.width / 2 + spacing / 2, canvas.height / 2, eyeW, eyeH, "right", t, lid);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
